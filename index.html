@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Stop-and-Wait & Sliding Window (NS-3)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 0; background:#f5f5f5; }
+    header { background:#1e293b; color:white; padding:16px 24px; }
+    header h1 { margin:0; font-size:20px; }
+    main { padding:24px; max-width:1100px; margin:0 auto; }
+    .hidden { display:none; }
+    .center { text-align:center; margin-top:40px; }
+    .btn { display:inline-block; margin:8px 12px; padding:10px 18px; border-radius:999px; border:none; cursor:pointer; font-weight:600; background:#2563eb; color:white; text-decoration:none; }
+    .btn.secondary { background:#e5e7eb; color:#111827; }
+    section { background:white; border-radius:8px; padding:20px; margin-bottom:32px; box-shadow:0 1px 3px rgba(15,23,42,0.12); }
+    h2 { margin-top:0; font-size:18px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    pre { background:#0f172a; color:#e5e7eb; padding:16px; border-radius:6px; overflow:auto; font-size:13px; line-height:1.5; margin-top:12px; }
+    code { font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .copy-btn { font-size:12px; padding:6px 10px; border-radius:999px; border:none; cursor:pointer; background:#4b5563; color:white; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NS-3 Protocol Implementations</h1>
+  </header>
+  <main>
+    <!-- Home route (/) -->
+    <div id="home-view" class="center">
+      <p>Select which protocol code you want to view:</p>
+      <a class="btn" href="#/1">Go to /1 – Stop and Wait</a>
+      <a class="btn" href="#/2">Go to /2 – Sliding Window</a>
+    </div>
+
+    <!-- /1 Stop and Wait code path -->
+    <section id="view-1" class="hidden">
+      <h2>
+        /1 Stop and Wait Protocol Code
+        <button class="btn secondary" type="button" onclick="navigateTo('/')">Back to /</button>
+      </h2>
+      <button class="copy-btn" type="button" data-copy-target="code-stop-wait">Copy code</button>
+      <pre><code id="code-stop-wait">#include "ns3/core-module.h"
+#include "ns3/network-module.h"
+#include "ns3/internet-module.h"
+#include "ns3/point-to-point-module.h"
+#include "ns3/applications-module.h"
+#include "ns3/netanim-module.h"
+#include "ns3/mobility-module.h"
+
+using namespace ns3;
+
+NS_LOG_COMPONENT_DEFINE("StopAndWaitSinglePort");
+
+uint32_t packetCount = 0;
+uint32_t maxPackets = 5;
+uint32_t seqNum = 0;
+bool ackReceived = true;
+
+Ptr&lt;Socket&gt; senderSocket;
+Ptr&lt;Socket&gt; receiverSocket;
+
+void SendPacket();
+void ReceivePacket(Ptr&lt;Socket&gt; socket);
+
+void SendPacket() {
+    if (packetCount &gt;= maxPackets) {
+        NS_LOG_UNCOND("Simulation finished after sending " &lt;&lt; maxPackets &lt;&lt; " packets.");
+        Simulator::Stop(Seconds(0.1));
+        return;
+    }
+
+    if (ackReceived) {
+        uint8_t type = 0;
+        Ptr&lt;Packet&gt; packet = Create&lt;Packet&gt;((uint8_t*)&amp;type, sizeof(type));
+        senderSocket-&gt;Send(packet);
+
+        NS_LOG_UNCOND("Sender: Sent DATA Seq=" &lt;&lt; seqNum
+            &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+        ackReceived = false;
+        Simulator::Schedule(Seconds(2.0), &amp;SendPacket);
+    } 
+    else {
+        NS_LOG_UNCOND("Sender: Timeout! Retransmitting Seq=" &lt;&lt; seqNum
+            &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+        uint8_t type = 0;
+        Ptr&lt;Packet&gt; packet = Create&lt;Packet&gt;((uint8_t*)&amp;type, sizeof(type));
+        senderSocket-&gt;Send(packet);
+
+        Simulator::Schedule(Seconds(2.0), &amp;SendPacket);
+    }
+}
+
+void ReceivePacket(Ptr&lt;Socket&gt; socket) {
+    Ptr&lt;Packet&gt; packet;
+
+    while ((packet = socket-&gt;Recv())) {
+        uint8_t type;
+        packet-&gt;CopyData(&amp;type, sizeof(type));
+
+        if (type == 0) {
+            NS_LOG_UNCOND("Receiver: Got DATA Seq=" &lt;&lt; seqNum
+                &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+            uint8_t ackType = 1;
+            Ptr&lt;Packet&gt; ack = Create&lt;Packet&gt;((uint8_t*)&amp;ackType, sizeof(ackType));
+            receiverSocket-&gt;Send(ack);
+
+            NS_LOG_UNCOND("Receiver: Sent ACK for Seq=" &lt;&lt; seqNum
+                &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+            seqNum++;
+            packetCount++;
+        } 
+        else if (type == 1) {
+            NS_LOG_UNCOND("Sender: Got ACK at "
+                &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+            ackReceived = true;
+        }
+    }
+}
+
+int main(int argc, char *argv[]) {
+    NodeContainer nodes;
+    nodes.Create(2);
+
+    MobilityHelper mobility;
+    mobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
+    mobility.Install(nodes);
+
+    PointToPointHelper p2p;
+    p2p.SetDeviceAttribute("DataRate", StringValue("5Mbps"));
+    p2p.SetChannelAttribute("Delay", StringValue("2ms"));
+
+    NetDeviceContainer devices = p2p.Install(nodes);
+
+    InternetStackHelper stack;
+    stack.Install(nodes);
+
+    Ipv4AddressHelper address;
+    address.SetBase("10.1.1.0", "255.255.255.0");
+
+    Ipv4InterfaceContainer interfaces = address.Assign(devices);
+
+    senderSocket = Socket::CreateSocket(nodes.Get(0), UdpSocketFactory::GetTypeId());
+    senderSocket-&gt;Bind(InetSocketAddress(Ipv4Address::GetAny(), 8080));
+    senderSocket-&gt;Connect(InetSocketAddress(interfaces.GetAddress(1), 8080));
+    senderSocket-&gt;SetRecvCallback(MakeCallback(&amp;ReceivePacket));
+
+    receiverSocket = Socket::CreateSocket(nodes.Get(1), UdpSocketFactory::GetTypeId());
+    receiverSocket-&gt;Bind(InetSocketAddress(Ipv4Address::GetAny(), 8080));
+    receiverSocket-&gt;Connect(InetSocketAddress(interfaces.GetAddress(0), 8080));
+    receiverSocket-&gt;SetRecvCallback(MakeCallback(&amp;ReceivePacket));
+
+    Simulator::Schedule(Seconds(1.0), &amp;SendPacket);
+
+    AnimationInterface anim("stop-and-wait.xml");
+    anim.SetConstantPosition(nodes.Get(0), 10, 30);
+    anim.SetConstantPosition(nodes.Get(1), 50, 30);
+
+    Simulator::Stop(Seconds(20.0));
+    Simulator::Run();
+    Simulator::Destroy();
+
+    return 0;
+}</code></pre>
+    </section>
+
+    <!-- /2 Sliding window (Selective Repeat) path -->
+    <section id="view-2" class="hidden">
+      <h2>
+        /2 Sliding Window (Selective Repeat) Protocol Code
+        <button class="btn secondary" type="button" onclick="navigateTo('/')">Back to /</button>
+      </h2>
+      <button class="copy-btn" type="button" data-copy-target="code-sliding-window">Copy code</button>
+      <pre><code id="code-sliding-window">#include "ns3/core-module.h"
+#include "ns3/network-module.h"
+#include "ns3/internet-module.h"
+#include "ns3/point-to-point-module.h"
+#include "ns3/applications-module.h"
+#include "ns3/netanim-module.h"
+#include "ns3/mobility-module.h"
+using namespace ns3;
+
+NS_LOG_COMPONENT_DEFINE("SelectiveRepeatProtocol");
+
+class SeqTag : public Tag
+{
+public:
+  SeqTag() {}
+  SeqTag(uint32_t s) : seq(s) {}
+
+  void SetSeq(uint32_t s) { seq = s; }
+  uint32_t GetSeq() const { return seq; }
+
+  static TypeId GetTypeId(void)
+  {
+    static TypeId tid = TypeId("SeqTag")
+      .SetParent&lt;Tag&gt;()
+      .AddConstructor&lt;SeqTag&gt;();
+    return tid;
+  }
+
+  TypeId GetInstanceTypeId(void) const override { return GetTypeId(); }
+  uint32_t GetSerializedSize(void) const override { return sizeof(seq); }
+  void Serialize(TagBuffer i) const override { i.WriteU32(seq); }
+  void Deserialize(TagBuffer i) override { seq = i.ReadU32(); }
+  void Print(std::ostream &amp;os) const override { os &lt;&lt; "Seq=" &lt;&lt; seq; }
+
+private:
+  uint32_t seq;
+};
+
+const uint32_t WINDOW_SIZE = 4;
+const uint32_t TOTAL_PACKETS = 10;
+const double TIMEOUT = 2.0;
+
+uint32_t baseSeq = 0;
+uint32_t nextSeq = 0;
+std::vector&lt;bool&gt; acked(TOTAL_PACKETS, false);
+
+Ptr&lt;Socket&gt; senderSocket;
+Ptr&lt;Socket&gt; receiverSocket;
+
+void SendPacket(uint32_t seq);
+void ScheduleNext();
+void ReceivePacket(Ptr&lt;Socket&gt; socket);
+void Timeout(uint32_t seq);
+
+void SendPacket(uint32_t seq)
+{
+  if (seq &gt;= TOTAL_PACKETS) return;
+
+  uint8_t type = 0;
+  Ptr&lt;Packet&gt; packet = Create&lt;Packet&gt;((uint8_t*)&amp;type, sizeof(type));
+
+  SeqTag tag(seq);
+  packet-&gt;AddPacketTag(tag);
+
+  senderSocket-&gt;Send(packet);
+
+  NS_LOG_UNCOND("Sender: Sent DATA Seq=" &lt;&lt; seq
+                 &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+  Simulator::Schedule(Seconds(TIMEOUT), &amp;Timeout, seq);
+}
+
+void Timeout(uint32_t seq)
+{
+  if (!acked[seq]) {
+    NS_LOG_UNCOND("Sender: Timeout for Seq=" &lt;&lt; seq
+                   &lt;&lt; " → Retransmitting at "
+                   &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+    SendPacket(seq);
+  }
+}
+
+void ScheduleNext()
+{
+  while (nextSeq &lt; baseSeq + WINDOW_SIZE &amp;&amp; nextSeq &lt; TOTAL_PACKETS) {
+    SendPacket(nextSeq);
+    nextSeq++;
+  }
+}
+
+void ReceivePacket(Ptr&lt;Socket&gt; socket)
+{
+  Ptr&lt;Packet&gt; packet;
+
+  while ((packet = socket-&gt;Recv())) {
+    uint8_t type;
+    packet-&gt;CopyData(&amp;type, sizeof(type));
+
+    if (type == 0) {
+      SeqTag tag;
+      packet-&gt;PeekPacketTag(tag);
+      uint32_t seq = tag.GetSeq();
+
+      NS_LOG_UNCOND("Receiver: Got DATA Seq=" &lt;&lt; seq
+                     &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+
+      uint8_t ackType = 1;
+      Ptr&lt;Packet&gt; ack = Create&lt;Packet&gt;((uint8_t*)&amp;ackType, sizeof(ackType));
+
+      SeqTag ackTag(seq);
+      ack-&gt;AddPacketTag(ackTag);
+
+      receiverSocket-&gt;Send(ack);
+
+      NS_LOG_UNCOND("Receiver: Sent ACK for Seq=" &lt;&lt; seq
+                     &lt;&lt; " at " &lt;&lt; Simulator::Now().GetSeconds() &lt;&lt; "s");
+    }
+
+    else if (type == 1) {
+      SeqTag tag;
+      packet-&gt;PeekPacketTag(tag);
+      uint32_t ackSeq = tag.GetSeq();
+
+      if (ackSeq &lt; TOTAL_PACKETS) {
+        acked[ackSeq] = true;
+        while (baseSeq &lt; TOTAL_PACKETS &amp;&amp; acked[baseSeq]) baseSeq++;
+        if (nextSeq &lt; TOTAL_PACKETS) ScheduleNext();
+      }
+    }
+  }
+}
+
+int main(int argc, char *argv[])
+{
+  NodeContainer nodes;
+  nodes.Create(2);
+
+  MobilityHelper mobility;
+  mobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
+  mobility.Install(nodes);
+
+  PointToPointHelper p2p;
+  p2p.SetDeviceAttribute("DataRate", StringValue("5Mbps"));
+  p2p.SetChannelAttribute("Delay", StringValue("2ms"));
+
+  NetDeviceContainer devices = p2p.Install(nodes);
+
+  InternetStackHelper stack;
+  stack.Install(nodes);
+
+  Ipv4AddressHelper address;
+  address.SetBase("10.1.1.0", "255.255.255.0");
+
+  Ipv4InterfaceContainer interfaces = address.Assign(devices);
+
+  senderSocket = Socket::CreateSocket(nodes.Get(0), UdpSocketFactory::GetTypeId());
+  senderSocket-&gt;Bind(InetSocketAddress(Ipv4Address::GetAny(), 8080));
+  senderSocket-&gt;Connect(InetSocketAddress(interfaces.GetAddress(1), 8080));
+  senderSocket-&gt;SetRecvCallback(MakeCallback(&amp;ReceivePacket));
+
+  receiverSocket = Socket::CreateSocket(nodes.Get(1), UdpSocketFactory::GetTypeId());
+  receiverSocket-&gt;Bind(InetSocketAddress(Ipv4Address::GetAny(), 8080));
+  receiverSocket-&gt;Connect(InetSocketAddress(interfaces.GetAddress(0), 8080));
+  receiverSocket-&gt;SetRecvCallback(MakeCallback(&amp;ReceivePacket));
+
+  Simulator::Schedule(Seconds(1.0), &amp;ScheduleNext);
+
+  AnimationInterface anim("selectiverepeat.xml");
+  anim.SetConstantPosition(nodes.Get(0), 10, 30);
+  anim.SetConstantPosition(nodes.Get(1), 50, 30);
+
+  Simulator::Stop(Seconds(30.0));
+  Simulator::Run();
+  Simulator::Destroy();
+
+  return 0;
+}</code></pre>
+    </section>
+  </main>
+
+  <script>
+    function navigateTo(path) {
+      if (path === '/') {
+        window.location.hash = '';
+      } else {
+        window.location.hash = path;
+      }
+    }
+
+    function updateView() {
+      const hash = window.location.hash || '#/';
+      const home = document.getElementById('home-view');
+      const v1 = document.getElementById('view-1');
+      const v2 = document.getElementById('view-2');
+
+      home.classList.add('hidden');
+      v1.classList.add('hidden');
+      v2.classList.add('hidden');
+
+      if (hash === '#/' || hash === '#') {
+        home.classList.remove('hidden');
+      } else if (hash === '#/1') {
+        v1.classList.remove('hidden');
+      } else if (hash === '#/2') {
+        v2.classList.remove('hidden');
+      } else {
+        home.classList.remove('hidden');
+      }
+    }
+
+    window.addEventListener('hashchange', updateView);
+    window.addEventListener('DOMContentLoaded', function () {
+      updateView();
+
+      document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const targetId = btn.getAttribute('data-copy-target');
+          const el = document.getElementById(targetId);
+          if (!el) return;
+          const text = el.textContent;
+          navigator.clipboard.writeText(text).then(function () {
+            const original = btn.textContent;
+            btn.textContent = 'Copied!';
+            setTimeout(function () { btn.textContent = 'Copy code'; }, 1200);
+          });
+        });
+      });
+    });
+  </script>
+</body>
+</html>
